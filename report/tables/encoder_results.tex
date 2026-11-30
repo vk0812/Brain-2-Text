@@ -1,0 +1,25 @@
+% PLACEHOLDER: fill from src/summarize_results.py once the Phase 8 sweep ends.
+% Suggested layout: one row per encoder, columns = 2-way (%) per subject for the
+% InfoNCE MLP (2-way is comparable across CSI1-3 and CSI4), plus mean median rank
+% on CSI1-3. Put the ridge / cosine-MLP versions in a second table if needed.
+\begin{table}[ht]
+  \centering
+  \caption{Image-encoder comparison, \infonce{} MLP, 2-way identification (\%).
+  \todo{fill in when the sweep is complete}}
+  \label{tab:encoder-results}
+  \begin{adjustbox}{max width=\linewidth}
+  \begin{tabular}{lccccc}
+    \toprule
+    Encoder & CSI1 & CSI2 & CSI3 & CSI4 & Median rank (CSI1--3 mean) \\
+    \midrule
+    CLIP ViT-B/32   & 92.0 $\pm$ 0.6 & 86.7 $\pm$ 0.7 & 88.3 $\pm$ 0.9 & 88.5 $\pm$ 0.7 & \todo{} \\
+    CLIP ViT-L/14   & & & & & \\
+    CLIP RN50       & & & & & \\
+    DINOv2-L        & \todo{} & & & & \\
+    ResNet-50       & & & & & \\
+    ConvNeXt-B      & & & & & \\
+    AlexNet fc7     & & & & & \\
+    \bottomrule
+  \end{tabular}
+  \end{adjustbox}
+\end{table}

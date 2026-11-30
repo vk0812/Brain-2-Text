@@ -1,0 +1,24 @@
+\begin{table}[ht]
+  \centering
+  \caption{Ridge regression. Test set, mean $\pm$ std over 5 seeds. Chance:
+  CSI1--3 (492 images) \Rk{1} 0.2\%, \Rk{5} 1.0\%, median rank 246;
+  CSI4 (295 images) \Rk{1} 0.3\%, \Rk{5} 1.7\%, median rank 148.}
+  \label{tab:ridge}
+  \begin{tabular}{llccc}
+    \toprule
+    Subject & Embedding & \Rk{1} (\%) & \Rk{5} (\%) & Median rank \\
+    \midrule
+    \multirow{2}{*}{CSI1} & CLIP ViT-B/32 & 2.5 $\pm$ 0.7 & 8.2 $\pm$ 1.4  & 59 $\pm$ 4 \\
+                          & DINOv2-L      & 1.2 $\pm$ 0.4 & 6.3 $\pm$ 0.8  & 81 $\pm$ 5 \\
+    \midrule
+    \multirow{2}{*}{CSI2} & CLIP ViT-B/32 & 1.1 $\pm$ 0.5 & 5.8 $\pm$ 1.3  & 86 $\pm$ 4 \\
+                          & DINOv2-L      & 1.0 $\pm$ 0.2 & 4.1 $\pm$ 0.8  & 108 $\pm$ 2 \\
+    \midrule
+    \multirow{2}{*}{CSI3} & CLIP ViT-B/32 & 1.7 $\pm$ 0.3 & 6.9 $\pm$ 0.7  & 77 $\pm$ 5 \\
+                          & DINOv2-L      & 1.2 $\pm$ 0.3 & 4.1 $\pm$ 0.6  & 94 $\pm$ 6 \\
+    \midrule
+    \multirow{2}{*}{CSI4} & CLIP ViT-B/32 & 2.9 $\pm$ 0.8 & 11.5 $\pm$ 2.1 & 41 $\pm$ 3 \\
+                          & DINOv2-L      & 1.8 $\pm$ 0.6 & 7.2 $\pm$ 1.8  & 54 $\pm$ 5 \\
+    \bottomrule
+  \end{tabular}
+\end{table}

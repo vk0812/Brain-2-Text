@@ -1,0 +1,20 @@
+\begin{table}[ht]
+  \centering
+  \caption{Embedding geometry: mean cosine similarity between two different
+  images, over all 4916 stimuli (uncentred, L2-normalised embeddings). A high
+  value means all images sit in a narrow cone around a shared mean direction.}
+  \label{tab:geometry}
+  \begin{tabular}{lc}
+    \toprule
+    Encoder & Mean pairwise cosine \\
+    \midrule
+    CLIP ViT-B/32 & 0.489 \\
+    CLIP ViT-L/14 & 0.525 \\
+    CLIP RN50     & 0.401 \\
+    DINOv2-L      & 0.017 \\
+    ResNet-50     & 0.538 \\
+    ConvNeXt-B    & 0.031 \\
+    AlexNet fc7   & 0.078 \\
+    \bottomrule
+  \end{tabular}
+\end{table}

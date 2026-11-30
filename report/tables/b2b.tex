@@ -1,0 +1,22 @@
+\begin{table}[ht]
+  \centering
+  \caption{2-way identification accuracy (\%, chance 50\%). Brain-to-brain:
+  correlation-based identification among the $\approx$110 repeated images
+  (90 for CSI4), with one other presentation (single) or the mean of three
+  (averaged) as gallery item. Decoders: test set, CLIP ViT-B/32, mean $\pm$ std
+  over 5 seeds.}
+  \label{tab:b2b}
+  \begin{tabular}{lcccc}
+    \toprule
+     & \multicolumn{2}{c}{Brain-to-brain} & \multicolumn{2}{c}{Decoder (CLIP-B)} \\
+    \cmidrule(lr){2-3}\cmidrule(lr){4-5}
+    Subject & Single & Averaged (3) & Ridge & \infonce{} MLP \\
+    \midrule
+    CSI1 & 80.6 & 86.9 & 78.9 $\pm$ 1.0 & \textbf{92.0 $\pm$ 0.6} \\
+    CSI2 & 64.8 & 71.6 & 73.9 $\pm$ 0.4 & \textbf{86.7 $\pm$ 0.7} \\
+    CSI3 & 74.0 & 81.1 & 75.5 $\pm$ 1.0 & \textbf{88.3 $\pm$ 0.9} \\
+    CSI4 & 75.9 & ---$^{\dagger}$ & 77.5 $\pm$ 1.2 & \textbf{88.5 $\pm$ 0.7} \\
+    \bottomrule
+    \multicolumn{5}{l}{\footnotesize $^{\dagger}$ Only 14 images have enough repeats.}
+  \end{tabular}
+\end{table}

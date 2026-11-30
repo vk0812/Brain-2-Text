@@ -1,0 +1,21 @@
+\begin{table}[ht]
+  \centering
+  \small
+  \caption{Frozen image encoders. All embeddings are L2-normalised and cached.}
+  \label{tab:encoders}
+  \begin{adjustbox}{max width=\linewidth}
+  \begin{tabular}{llcl}
+    \toprule
+    Encoder & Feature taken & Dim & Training \\
+    \midrule
+    CLIP ViT-B/32~\citep{radford2021learning} & pooled output $\rightarrow$ visual projection & 512  & image--text contrastive \\
+    CLIP ViT-L/14~\citep{radford2021learning} & pooled output $\rightarrow$ visual projection & 768  & image--text contrastive \\
+    CLIP RN50~\citep{radford2021learning}     & attention pool + projection                   & 1024 & image--text contrastive, CNN \\
+    DINOv2 ViT-L/14~\citep{oquab2024dinov2}   & last-layer CLS token                          & 1024 & self-supervised \\
+    ResNet-50~\citep{he2016deep}              & global average pool (penultimate)             & 2048 & ImageNet-1k supervised \\
+    ConvNeXt-B~\citep{liu2022convnet}         & avgpool + LayerNorm (penultimate)             & 1024 & ImageNet-1k supervised \\
+    AlexNet fc7~\citep{krizhevsky2012imagenet}& fc7 after ReLU                                & 4096 & ImageNet-1k supervised \\
+    \bottomrule
+  \end{tabular}
+  \end{adjustbox}
+\end{table}

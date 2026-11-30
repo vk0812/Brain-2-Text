@@ -1,0 +1,686 @@
+% =====================================================================
+%  Brain-2-Text: retrieving viewed images from single-trial fMRI
+%  Full draft, written from PROJECT_STATUS.md (2026-11-23).
+%  Single column, 11pt, A4 (course minimum: 7 pages of text).
+%  Anything still to be filled in is marked with \todo{...} (red).
+% =====================================================================
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{adjustbox}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=green!40!black,urlcolor=blue!50!black]{hyperref}
+
+\newcommand{\todo}[1]{\textcolor{red}{\textbf{[TODO: #1]}}}
+\newcommand{\Rk}[1]{R@#1}
+\newcommand{\infonce}{InfoNCE}
+
+\title{Brain-2-Text: Retrieving Viewed Images from Single-Trial fMRI\\
+       through Frozen Image-Encoder Embeddings}
+\author{Vidit Khazanchi \and Enzo Nicaise\\
+        \small Image Analysis and Computer Vision, Institut Polytechnique de Paris}
+\date{}
+
+\begin{document}
+\maketitle
+
+% =====================================================================
+\begin{abstract}
+How much information about a viewed natural image can be recovered from a
+single functional MRI response? We address this question on the BOLD5000
+dataset, in which four participants viewed close to 5{,}000 natural images,
+almost all of them only once. Instead of reconstructing pixels, we cast the
+problem as retrieval: a decoder maps the response of five visual regions of
+interest to the embedding space of a frozen, pretrained image encoder, and the
+viewed image is retrieved among several hundred held-out images by cosine
+similarity. We build a carefully verified preprocessing pipeline, in which the
+alignment between fMRI trials and images is tested empirically, and a single
+evaluation protocol shared by all models (split by image identity, tuning on
+validation, five seeds). We compare ridge regression, a multilayer perceptron
+trained with a cosine loss, and the same network trained with a symmetric
+contrastive (\infonce) loss, using CLIP ViT-B/32 and DINOv2-L as targets. All
+models are far above chance. The contrastive loss is by far the largest single
+improvement: with CLIP targets, the median rank of the correct image for the
+best participant drops from 47 to 19 out of 492 (chance: 246), with a top-1
+accuracy of 7.2\% (chance: 0.2\%). CLIP embeddings are consistently easier to
+decode than DINOv2 embeddings, and differences between participants track the
+reliability of their single-trial responses rather than the models.
+\end{abstract}
+
+% =====================================================================
+\section{Introduction}
+\label{sec:intro}
+
+Deep neural networks trained on natural images have become the dominant models
+of the primate ventral visual stream: their intermediate and late features
+predict neural responses to natural images better than hand-designed
+alternatives~\citep{yamins2014performance,guclu2015deep}. This correspondence
+suggests the reverse question: given a measurement of brain activity, how much of
+the information carried by a network's representation of the image can be
+recovered? Answering it is useful in several ways. Scientifically, it tells us
+which kind of image representation, for instance one shaped by language
+supervision or one learned from pixels alone, is most compatible with what the
+visual cortex encodes. Methodologically, decoding is a demanding test of an fMRI
+pipeline: any mistake in how trials are aligned with images, or any leakage
+between training and test data, shows up directly in the numbers. In the longer
+term, decoding visual content is a building block of brain--computer interfaces.
+
+The problem is hard because fMRI is a slow, indirect and noisy measurement. The
+blood-oxygen-level-dependent (BOLD) signal lags neural activity by several
+seconds and the responses to consecutive images overlap, so the response to each
+image has to be estimated with a general linear model. The resulting estimates
+are noisy, and datasets are small by machine-learning standards: a few thousand
+trials, each described by a few thousand voxels. In the BOLD5000
+dataset~\citep{chang2019bold5000} used here, each image was shown for about one
+second and almost every image was shown only once, so every prediction must be
+made from a \emph{single trial}, without the averaging over repetitions that
+many decoding studies rely on.
+
+Following recent work~\citep{scotti2023reconstructing}, we do not attempt to
+reconstruct pixels. We decode into the latent space of a frozen, pretrained image
+encoder and evaluate the decoder by \emph{retrieval}: the predicted embedding
+should be closer to the embedding of the viewed image than to the embeddings of
+the other held-out images. This formulation has two advantages. It is tractable
+with a few thousand training examples, and it has a precise chance level, so
+every result can be stated as ``how far above chance''.
+
+We ask three questions:
+\begin{enumerate}
+  \item How far above chance can single-trial responses of visual regions
+        identify the viewed image?
+  \item Does a nonlinear decoder help over the standard linear (ridge) baseline,
+        and does a loss that directly targets retrieval help more?
+  \item Which image representation is easiest to decode: CLIP, DINOv2, or
+        classic and modern convolutional networks?
+\end{enumerate}
+
+Our contributions are the following:
+\begin{itemize}
+  \item A preprocessing pipeline for the BOLD5000 GLMsingle region-of-interest
+        (ROI) betas in which the alignment between trials and images is
+        \emph{verified empirically}, by comparing the correlation of repeated
+        presentations with a shuffled null, and in which two data issues
+        (a byte-identical duplicate image pair and marked repeat filenames) are
+        handled explicitly.
+  \item A single evaluation protocol shared by all models: split by image
+        identity, hyperparameters selected on validation, refit on training and
+        validation data, a single evaluation on test images, and five random
+        seeds.
+  \item A comparison of ridge regression, a cosine-loss MLP and a contrastive
+        (\infonce) MLP for four participants and two encoders, showing that the
+        contrastive loss roughly halves the median retrieval rank.
+  \item A brain-to-brain identification reference, which shows that participant
+        differences reflect data quality, and that the learned decoder
+        outperforms a naive estimate of single-trial reliability.
+  \item An extended comparison of seven image encoders, currently running.
+\end{itemize}
+
+% =====================================================================
+\section{Related work}
+\label{sec:related}
+
+\paragraph{Identifying natural images from fMRI.}
+\citet{kay2008identifying} showed that natural images can be identified from
+fMRI activity of early visual cortex: they fitted a voxel-wise encoding model
+based on Gabor wavelets, predicted the response to every candidate image, and
+selected the candidate whose predicted response best matched the measured one,
+reaching accuracies far above chance among more than a hundred images.
+\citet{naselaris2011encoding} later formalised the distinction between
+\emph{encoding} models (stimulus $\rightarrow$ brain) and \emph{decoding}
+models (brain $\rightarrow$ stimulus) and stressed that both require an explicit
+feature space. \citet{horikawa2017generic} decoded the features of a
+convolutional network from fMRI and identified object categories, including
+categories absent from training, by comparing the predicted features to those of
+candidate images. Our work follows the same logic as these studies,
+identification among candidates in a feature space, but uses features of modern
+pretrained encoders and a retrieval protocol with hundreds of candidates.
+
+\paragraph{Deep networks as models of visual cortex.}
+\citet{yamins2014performance} showed that the features of networks optimised for
+object recognition predict responses in higher visual cortex, and
+\citet{guclu2015deep} found a gradient along the ventral stream: early network
+layers best predict early visual areas and deeper layers best predict higher
+areas. This motivates two choices in our project: comparing several image
+encoders, including AlexNet~\citep{krizhevsky2012imagenet}, the classic
+reference in the fMRI literature, and keeping the separate visual regions so
+that a region-by-encoder analysis remains possible.
+
+\paragraph{Datasets and modern reconstruction.}
+BOLD5000~\citep{chang2019bold5000} was designed to bring fMRI closer to computer
+vision, by using thousands of images from standard vision datasets.
+The Natural Scenes Dataset~\citep{allen2022massive} later provided many more
+trials per participant at higher field strength. Both are released with
+single-trial response estimates computed by GLMsingle~\citep{prince2022glmsingle},
+which we use. Recent work combines fMRI decoders with generative diffusion
+models to reconstruct images~\citep{takagi2023high,ozcelik2023natural}. The
+closest work to ours is MindEye~\citep{scotti2023reconstructing}, which maps
+fMRI voxels to the CLIP image space with a large MLP trained with a contrastive
+loss and MixCo data augmentation~\citep{kim2020mixco}, and uses the result both
+for retrieval and, with a diffusion prior, for reconstruction. MindEye showed
+that the contrastive objective is essential for retrieval. We reproduce the
+retrieval part of this approach at a much smaller scale (a few thousand voxels
+from ROIs, a one-hidden-layer MLP, a laptop), on a dataset with single
+presentations, and extend it with a systematic comparison of losses and
+encoders under one protocol.
+
+\paragraph{Image encoders and contrastive learning.}
+We decode into the embedding spaces of several frozen encoders. CLIP~\citep{radford2021learning}
+learns an image encoder and a text encoder jointly, with a contrastive objective
+that matches images with their captions; we use its Vision Transformer
+(ViT)~\citep{dosovitskiy2021image} and ResNet variants. DINOv2~\citep{oquab2024dinov2}
+is a self-supervised ViT trained without any labels or text. ResNet-50~\citep{he2016deep},
+ConvNeXt~\citep{liu2022convnet} and AlexNet~\citep{krizhevsky2012imagenet} are
+convolutional networks trained to classify ImageNet~\citep{deng2009imagenet}. Our
+contrastive decoder uses the \infonce{} objective~\citep{oord2018representation}
+in the symmetric form popularised by CLIP.
+
+% =====================================================================
+\section{Data}
+\label{sec:data}
+
+\paragraph{BOLD5000.}
+BOLD5000~\citep{chang2019bold5000} contains fMRI responses of four participants
+(CSI1--CSI4) to 4{,}916 unique natural images: 2{,}000 from COCO~\citep{lin2014microsoft},
+1{,}916 from ImageNet~\citep{deng2009imagenet} and 1{,}000 scene images from
+SUN~\citep{xiao2010sun}. Each image was shown for about one second.
+Participants CSI1--CSI3 completed 15 sessions (5{,}254 trials each); CSI4
+completed 9 sessions (3{,}108 trials) and saw 2{,}952 of the images. Of the
+4{,}916 images, 4{,}803 were shown once; 113 were repeated (112 four times and
+one three times for CSI1). The dataset is therefore essentially a
+\emph{single-trial} dataset, which makes it a hard decoding benchmark.
+
+\paragraph{Single-trial response estimates.}
+Because the BOLD response is slow and the responses to consecutive images
+overlap in time, the response to each image cannot be read directly from the
+signal. It is estimated with a general linear model (GLM): the time series of
+each voxel is modelled as a sum of hemodynamic response functions, one per
+trial, and the fitted amplitude of each one, the \emph{beta}, is the estimated
+response of that voxel to that trial. We use the betas of BOLD5000 Release~2.0
+computed by GLMsingle~\citep{prince2022glmsingle} (variant
+\texttt{TYPED-FITHRF-GLMDENOISE-RR}), which improves single-trial estimates in
+three ways: it fits the shape of the hemodynamic response separately for each
+voxel, removes noise components estimated from voxels unrelated to the task
+(GLMdenoise), and regularises each voxel's betas with ridge regression.
+
+\paragraph{Regions of interest.}
+We use the pre-extracted betas of five visual regions in each hemisphere
+(Table~\ref{tab:rois}): early visual cortex (EarlyVis), the lateral occipital
+complex (LOC), and three scene-selective regions (OPA, PPA, RSC). Concatenating
+the ten files gives between 1{,}228 and 2{,}787 voxels per participant
+(Table~\ref{tab:shapes}). We set aside the whole-brain volumes ($\sim$400k
+voxels) for this first part of the project: the ROI representation is fast to
+process, fits easily in memory, and keeps the number of input features of the
+same order as the number of training trials, where linear models are
+well-posed. The whole-brain volumes are kept for the planned volumetric models
+(Section~\ref{sec:future}).
+
+\input{tables/rois.tex}
+
+% =====================================================================
+\section{Method}
+\label{sec:method}
+
+Figure~\ref{fig:pipeline} summarises the approach. Trial $i$ has a voxel response
+$\mathbf{x}_i \in \mathbb{R}^{V}$ (the concatenated ROI betas) and a viewed image
+$I_i$. A frozen image encoder $f$ gives the target embedding
+$\mathbf{y}_i = f(I_i)/\lVert f(I_i)\rVert \in \mathbb{R}^{d}$. A decoder
+$g_\theta$ predicts $\hat{\mathbf{y}}_i = g_\theta(\mathbf{x}_i)$, and the images
+of a gallery $\mathcal{G}$ are ranked by their cosine similarity
+$\cos(\hat{\mathbf{y}}_i, \mathbf{y}_j)$ to the prediction. Since the encoder is
+frozen, image embeddings are computed once and cached; only the decoder is
+trained.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[
+      box/.style={draw, rounded corners, align=center, minimum height=1.1cm,
+                  font=\small, fill=blue!5},
+      frozen/.style={box, fill=gray!15},
+      arr/.style={-{Stealth[length=2.5mm]}, thick}]
+    \node[box]    (fmri) {Single-trial\\ROI betas $\mathbf{x}_i$};
+    \node[box,    right=0.8cm of fmri] (dec) {Decoder $g_\theta$\\(ridge / MLP)};
+    \node[box,    right=0.8cm of dec]  (pred) {Predicted\\embedding $\hat{\mathbf{y}}_i$};
+    \node[box,    right=0.8cm of pred] (rank) {Rank gallery\\by cosine};
+    \node[frozen, above=0.9cm of pred] (enc) {Frozen encoder $f$\\(CLIP, DINOv2, CNNs)};
+    \node[frozen, left=0.8cm of enc]   (img) {Gallery images\\(test set)};
+    \draw[arr] (fmri) -- (dec);
+    \draw[arr] (dec) -- (pred);
+    \draw[arr] (pred) -- (rank);
+    \draw[arr] (img) -- (enc);
+    \draw[arr] (enc) -| node[pos=0.25, above, font=\scriptsize]{$\mathbf{y}_j$} (rank);
+  \end{tikzpicture}
+  \caption{Overview. Single-trial ROI betas are mapped by a decoder to the
+  embedding space of a frozen image encoder. The viewed image is retrieved among
+  the held-out test images by cosine similarity. Only the decoder is trained.}
+  \label{fig:pipeline}
+\end{figure}
+
+\subsection{Preprocessing and trial alignment}
+\label{sec:preproc}
+
+\paragraph{Why alignment is the main risk.}
+The ROI beta files are matrices of shape (trials $\times$ voxels) without any
+image label. Every result depends on assigning the right image to each row: a
+wrong assignment does not produce an error, it silently destroys the signal.
+Two candidate orderings had to be rejected. Sorting image filenames is
+meaningless, since filenames have nothing to do with presentation order. A
+metadata file shipped with the dataset (\texttt{CSIx\_sess\_setup\_info.txt})
+lists sessions and runs in a non-numeric order and at first looked like the
+acquisition order, but it turned out to describe the original design order, not
+the order of the beta rows.
+
+\paragraph{Adopted ordering and empirical verification.}
+We reconstruct the trial order from the official presentation lists, one text
+file per run, sorted by session number, then run number (both parsed from the
+file names), then line number within the file. Rather than trusting this
+ordering, we test it. If rows and images are correctly aligned, two
+presentations of the same image should evoke more similar voxel patterns than
+two presentations of different images. We therefore compute the mean
+correlation between the patterns of repeated presentations under the adopted
+order, and under a shuffled order that serves as a null. Table~\ref{tab:alignment}
+shows that the aligned correlation is clearly above the null for all four
+participants (0.060--0.093 against 0.000--0.015). The values are small in
+absolute terms, as expected for single trials, but the contrast with the null is
+unambiguous. The check is built into the preprocessing script, which stops if
+the aligned correlation falls below 0.03, so the pipeline cannot silently
+produce misaligned data.
+
+\paragraph{Normalisation.}
+Scanner drift, head position and physiology change from one day to the next, so
+the baseline and scale of each voxel differ across sessions. Following the
+BOLD5000 recommendations, we z-score every voxel within each session. This keeps
+only trial-to-trial variation within a session, which is the variation that
+carries information about the images.
+
+\paragraph{Data issues.}
+Two problems were found while validating the image side. First, the presentation
+lists mark repeated presentations with a \texttt{rep\_} prefix; once it is
+removed, every trial of all four participants matches exactly one image.
+Second, two ImageNet files (\texttt{n03017168\_3695.JPEG} and
+\texttt{n03447721\_2079.JPEG}) are byte-identical, with an embedding cosine
+similarity of exactly 1. Left as two images, they could end up in different
+splits, which is a form of train/test leakage, and a retrieval of the ``twin''
+image would be counted as an error. We merge them into a single image identity.
+Finally, naming inconsistencies between participants (LOC is called
+\texttt{LO} for CSI2 and CSI3, and one file is misspelled \texttt{RRSC}) are
+handled explicitly.
+
+\subsection{Image encoders}
+\label{sec:encoders}
+
+Our first two encoders were CLIP ViT-B/32~\citep{radford2021learning} (512
+dimensions, the image embedding obtained by projecting the pooled output) and
+DINOv2 ViT-L/14~\citep{oquab2024dinov2} (1{,}024 dimensions, the last-layer CLS
+token). They represent two different ways of learning visual features: CLIP is
+supervised by natural-language captions, while DINOv2 is self-supervised on
+images only. However, this pair is not a clean comparison: the two models differ
+in training objective, but also in size (base vs.\ large) and in embedding
+dimension. To separate these factors, we added five encoders
+(Table~\ref{tab:encoders}) that form controlled pairs: CLIP ViT-L/14 vs.\
+ViT-B/32 (model size, same objective), CLIP RN50 vs.\ CLIP ViT-B/32 (CNN vs.\
+Transformer, same objective), CLIP RN50 vs.\ ImageNet ResNet-50 (language
+supervision vs.\ class labels, same architecture family), ConvNeXt-B vs.\
+ResNet-50 (modern vs.\ classic CNN, same supervision), and AlexNet fc7 as the
+low-capacity reference used in early fMRI studies. For the classification
+networks we take the penultimate layer, the standard global image
+representation. All embeddings are L2-normalised and stored with an index
+aligned row by row with the image filenames; they are looked up by filename,
+never by row position. A verification script checks shapes, finite values, unit
+norms and index alignment, and re-encodes random images to confirm that the
+cached vectors are reproduced (cosine similarity 1.000000).
+
+\input{tables/encoders.tex}
+
+The encoders produce embedding spaces with very different geometry
+(Table~\ref{tab:geometry}). For CLIP and ImageNet ResNet-50, two unrelated
+images have a mean cosine similarity of 0.40--0.54: all images lie in a narrow
+cone around a shared mean direction. DINOv2, ConvNeXt (whose final LayerNorm
+centres the features) and AlexNet fc7 (sparse ReLU features) spread images out
+much more (0.02--0.08). A large shared direction compresses the differences
+between similarity scores, which interacts with the temperature of the
+contrastive loss (Section~\ref{sec:decoders}) and must be kept in mind when
+comparing encoders.
+
+\subsection{Decoders}
+\label{sec:decoders}
+
+All decoders take the same input (z-scored ROI voxels) and predict all
+embedding dimensions at once.
+
+\paragraph{Ridge regression.}
+The standard linear baseline in fMRI decoding. With a few thousand training
+trials and a comparable number of voxels, regularisation is essential. We solve
+\begin{equation}
+  \min_{W}\; \lVert XW - Y \rVert_F^2 + \alpha \lVert W \rVert_F^2,
+\end{equation}
+where $X$ stacks the training responses and $Y$ the target embeddings,
+with $\alpha \in \{10, 10^2, 10^3, 10^4, 10^5\}$~\citep{hoerl1970ridge}, using scikit-learn~\citep{pedregosa2011scikit}. In
+practice $\alpha = 10^3$ is typically selected for CLIP and $10^4$ for DINOv2.
+
+\paragraph{MLP with a cosine loss.}
+To test whether a nonlinear mapping helps, we use a one-hidden-layer
+perceptron: input dropout (0.2), a linear layer to 1{,}024 units, a GELU
+nonlinearity~\citep{hendrycks2016gaussian}, dropout (0.5)~\citep{srivastava2014dropout}
+and a linear layer to the embedding dimension $d$. It is trained with AdamW~\citep{loshchilov2019decoupled}
+(learning rate $10^{-3}$, batch size 128) to minimise
+$\mathcal{L}_{\cos} = 1 - \cos(\hat{\mathbf{y}}_i, \mathbf{y}_i)$. Weight decay
+($\{0.01, 0.1, 1\}$) and the number of epochs (checked every 5 epochs, up to 60)
+are selected on validation data.
+
+\paragraph{MLP with a contrastive (\infonce) loss.}
+A regression loss only pulls each prediction towards its own target. Retrieval,
+however, asks a different question: does the prediction score \emph{higher} for
+the correct image than for every other image? A contrastive loss optimises
+exactly this ranking. We train the same network with the symmetric \infonce{}
+loss~\citep{oord2018representation} used by CLIP and MindEye. For a batch of $B$
+trials, let $s_{ij} = \cos(\hat{\mathbf{y}}_i, \mathbf{y}_j)$ be the similarity
+between the prediction of trial $i$ and the target of trial $j$. Then
+\begin{equation}
+\label{eq:infonce}
+\mathcal{L}_{\text{InfoNCE}} = -\frac{1}{2B}\sum_{i=1}^{B}\left[
+\log\frac{\exp(s_{ii}/\tau)}{\sum_{j\in\mathcal{N}(i)}\exp(s_{ij}/\tau)}
++\log\frac{\exp(s_{ii}/\tau)}{\sum_{j\in\mathcal{N}(i)}\exp(s_{ji}/\tau)}\right],
+\end{equation}
+where $\tau$ is a temperature. The first term asks each prediction to pick its
+own target among the batch targets; the second asks each target to pick its own
+prediction. One detail matters in our setting: two trials of the same image can
+fall in the same batch, and they are not true negatives. We therefore define
+$\mathcal{N}(i)$ as trial $i$ itself together with all batch trials showing a
+\emph{different} image, i.e.\ same-image pairs are masked out of the
+denominators. The temperature is selected in $\{0.01, 0.03, 0.1\}$ and the
+number of epochs on validation; weight decay is fixed at 0.1. The temperature
+grid was initially $\{0.03, 0.1, 0.3\}$; since validation on one participant
+selected its lowest value, we moved the grid down once, before running the full
+sweep, using validation data only.
+
+\subsection{Evaluation protocol}
+\label{sec:protocol}
+
+The protocol was fixed before training any model, so that all models and
+encoders are compared on equal terms.
+
+\paragraph{Splits.} The unique images (after merging the duplicate pair) are
+split into 80\% training, 10\% validation and 10\% test images, and every
+presentation of an image goes to that image's split. Splitting by image rather
+than by trial prevents the most common form of leakage in this kind of data:
+a repeated image whose other presentations appear in training. The split depends
+only on the random seed, so every model and every encoder is evaluated on
+exactly the same images. For CSI1, for example, this gives 3{,}931 / 492 / 492
+images, i.e.\ 4{,}202 / 530 / 522 trials.
+
+\paragraph{Model selection.} Hyperparameters are selected by median rank on the
+validation split; the model is then refit on training and validation data with
+the selected hyperparameters and evaluated \emph{once} on the test split. The
+test set is never used for any decision.
+
+\paragraph{Retrieval and metrics.} Each test trial is one query; the gallery is
+the set of test images ($N \approx 492$ for CSI1--CSI3 and $N = 295$ for CSI4).
+The rank of the correct image is one plus the number of gallery images with a
+strictly higher score. We report \Rk{1} and \Rk{5} (the fraction of queries
+whose correct image is ranked first or in the top five), the median rank, and
+the 2-way identification accuracy, $(N - \text{rank})/(N-1)$ averaged over
+queries, i.e.\ the probability that the correct image beats a random wrong one.
+For $N = 492$ the chance levels are \Rk{1} = 0.2\%, \Rk{5} = 1.0\% and a median
+rank of 246; for $N = 295$ they are 0.3\%, 1.7\% and 148. Chance for 2-way
+identification is 50\% whatever the gallery size, which makes it the right
+metric to compare galleries of different sizes. All results are reported as
+mean $\pm$ standard deviation over five seeds (0--4); a single split is noisy
+(up to $\pm 2$ points of \Rk{5}), so any claim needs this variance.
+
+\subsection{Brain-to-brain reference}
+\label{sec:b2b}
+
+To know how much image-specific information a single trial carries on its own,
+independently of any image model, we perform identification directly between
+brain responses, using the $\approx$110 repeated images (90 for CSI4). One
+presentation of an image is the query; the gallery contains, for every repeated
+image, either one other presentation (\emph{single}) or the mean of three other
+presentations (\emph{averaged}); candidates are ranked by Pearson correlation
+(cosine similarity of mean-centred patterns). We report the same 2-way
+identification metric as for the decoders.
+
+% =====================================================================
+\section{Results}
+\label{sec:results}
+
+All numbers are computed on held-out test images and averaged over five seeds.
+Full tables for each model are given in Tables~\ref{tab:ridge}--\ref{tab:infonce};
+Table~\ref{tab:summary} summarises the median ranks.
+
+\begin{table}[t]
+  \centering
+  \caption{Summary: median rank of the correct image on the test set
+  (mean over 5 seeds; lower is better). Chance is 246 for CSI1--CSI3
+  (492 images) and 148 for CSI4 (295 images).}
+  \label{tab:summary}
+  \begin{tabular}{llccc}
+    \toprule
+    Subject & Embedding & Ridge & MLP (cosine) & MLP (\infonce) \\
+    \midrule
+    \multirow{2}{*}{CSI1} & CLIP ViT-B/32 & 59  & 47 & \textbf{19} \\
+                          & DINOv2-L      & 81  & 69 & 49 \\
+    \midrule
+    \multirow{2}{*}{CSI2} & CLIP ViT-B/32 & 86  & 73 & \textbf{39} \\
+                          & DINOv2-L      & 108 & 92 & 67 \\
+    \midrule
+    \multirow{2}{*}{CSI3} & CLIP ViT-B/32 & 77  & 66 & \textbf{30} \\
+                          & DINOv2-L      & 94  & 87 & 63 \\
+    \midrule
+    \multirow{2}{*}{CSI4} & CLIP ViT-B/32 & 41  & 37 & \textbf{18} \\
+                          & DINOv2-L      & 54  & 50 & 40 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{All decoders are far above chance.}
+Every model, participant and encoder retrieves the viewed image much better than
+chance (Table~\ref{tab:summary}). Even the weakest configuration, ridge
+regression to DINOv2 for CSI2, ranks the correct image at a median of 108 out of
+492, against 246 by chance. The best configuration, the contrastive MLP with
+CLIP targets for CSI1, ranks it at a median of 19; it retrieves the correct
+image first in 7.2\% of trials (35 times chance) and in the top five in 23.7\%
+(24 times chance; Table~\ref{tab:infonce}). These are single-trial results:
+almost every test image was seen once, and each query is one presentation of
+about one second.
+
+\paragraph{Nonlinearity helps modestly.}
+The cosine-loss MLP improves the median rank over ridge regression in all eight
+participant $\times$ encoder settings, by 4 to 16 ranks (Table~\ref{tab:mlp}).
+The gain is consistent but small, and on \Rk{1} most differences are within one
+standard deviation across seeds. With a few thousand training trials, a
+one-hidden-layer network can capture some nonlinear structure, but the mapping
+from ROI responses to the embedding is largely linear at this data scale.
+
+\paragraph{The contrastive loss is the largest single improvement.}
+Changing only the loss, with the same network, the same data and the same
+protocol, improves every metric in all eight settings, by far more than the
+seed standard deviation (Table~\ref{tab:infonce}). With CLIP targets, the median
+rank is roughly halved (CSI1: $47 \rightarrow 19$; CSI2: $73 \rightarrow 39$;
+CSI3: $66 \rightarrow 30$; CSI4: $37 \rightarrow 18$) and \Rk{5} increases by a
+factor of 1.7 to 2.4. Before trusting this gain we checked that the ridge and
+cosine-MLP results were bit-identical after the code change, that the training,
+validation and test image sets were disjoint, and that image identities were
+only used inside training batches.
+
+\paragraph{CLIP embeddings are easier to decode than DINOv2 embeddings.}
+For every participant and every model, CLIP ViT-B/32 targets give better
+retrieval than DINOv2-L targets, and the gap widens with the contrastive loss
+(CSI1: 19 vs.\ 49; CSI3: 30 vs.\ 63). The selected temperatures also differ:
+CLIP runs mostly select $\tau = 0.03$ (15 of 20 runs) and DINOv2 runs mostly
+$\tau = 0.1$ (13 of 20), consistent with the very different geometry of the two
+spaces (Table~\ref{tab:geometry}).
+
+\paragraph{Comparison with the brain-to-brain reference.}
+Table~\ref{tab:b2b} compares the decoders with brain-to-brain identification,
+using 2-way accuracy since the galleries differ in size. Single-trial brain
+responses identify a repeated image with 65--81\% accuracy, and averaging three
+presentations raises this to 72--87\%. The ridge decoder is close to the single
+brain-to-brain reference (74--79\%), while the contrastive decoder clearly
+exceeds both variants for every participant (87--92\%). Importantly, the
+brain-to-brain reference ranks the participants in the same order as the
+decoders do: CSI1 first, CSI3 and CSI4 next, CSI2 last.
+
+\input{tables/b2b.tex}
+
+\paragraph{The training schedule is not the bottleneck.}
+Most contrastive runs (34 of 40) selected 5 epochs, the earliest checkpoint we
+evaluated, which raised the concern that the optimum might lie earlier, or that
+a slower schedule would reach a better plateau. We therefore ran a dedicated
+study on one seed for three settings (CSI1/CLIP, CSI1/DINOv2, CSI2/CLIP),
+scoring validation after every epoch, over learning rates
+$\{10^{-3}, 3\cdot10^{-4}, 10^{-4}\}$, batch sizes $\{128, 512\}$ and
+temperatures $\{0.03, 0.1\}$. Epochs 1--4 were always worse, and all settings
+reached the same best validation median rank to within 2--3 ranks, which is
+within validation noise (about 20 for CSI1/CLIP, 42 for CSI1/DINOv2 and 40 for
+CSI2/CLIP). Lower learning rates or larger batches only delayed the best epoch,
+up to 35--40 epochs at $10^{-4}$. We therefore kept the protocol unchanged.
+
+\paragraph{Encoder comparison.}
+\todo{The sweep over the five additional encoders (5 encoders $\times$ 3 models
+$\times$ 4 participants $\times$ 5 seeds = 300 runs) is still running. Fill in
+Table~\ref{tab:encoder-results} and describe the controlled comparisons of
+Section~\ref{sec:encoders}: model size (CLIP ViT-L/14 vs.\ ViT-B/32), CNN vs.\
+Transformer (CLIP RN50 vs.\ ViT-B/32), language vs.\ label supervision (CLIP RN50
+vs.\ ResNet-50), modern vs.\ classic CNN (ConvNeXt-B vs.\ ResNet-50), and AlexNet
+as a low-capacity reference.}
+
+\input{tables/encoder_results.tex}
+
+% =====================================================================
+\section{Discussion}
+\label{sec:discussion}
+
+\paragraph{Why the contrastive loss wins.}
+The cosine loss treats each trial independently and rewards predictions that
+point in the direction of the correct embedding. Because the embeddings of
+natural images share a large common component (Table~\ref{tab:geometry}), a
+decoder can achieve a low cosine loss by predicting something close to the
+``average image'', which is a poor basis for discriminating between candidates.
+The contrastive loss rewards exactly what retrieval measures: the correct image
+must score higher than the other images in the batch. In other words, the
+training objective is aligned with the evaluation metric. This is the same
+conclusion that MindEye~\citep{scotti2023reconstructing} reached with far more
+data and a much larger network, and it is notable that it holds for a small
+network trained on a few thousand single trials.
+
+\paragraph{Why CLIP is easier to decode.}
+CLIP is trained to match images with captions, so its embeddings emphasise the
+semantic content of an image: which objects are present and what kind of scene
+it is. Four of our five regions (LOC, OPA, PPA, RSC) are high-level, object- and
+scene-selective areas, whose responses plausibly reflect this kind of content
+more than the fine visual details that a self-supervised model such as DINOv2
+also encodes. A second, less interesting explanation is that a contrastively
+trained target space suits a contrastive decoder. Finally, our first comparison
+was confounded: DINOv2-L is a larger model with a larger embedding than
+CLIP ViT-B/32. The extended encoder grid was designed precisely to separate the
+effects of objective, architecture and size \todo{update once the encoder
+results are in}.
+
+\paragraph{Participant differences reflect data quality.}
+Performance varies considerably between participants: with the contrastive
+decoder and CLIP targets, the median rank ranges from 19 (CSI1) to 39 (CSI2)
+on the same gallery size. The brain-to-brain reference, which involves no
+image model at all, orders the participants the same way, and CSI2 also has the
+fewest voxels (1{,}228) and the weakest repeat correlation in our alignment
+check (0.060). The differences therefore reflect the amount of image-specific
+signal in each participant's single trials, not the behaviour of the models.
+
+\paragraph{A reference, not a ceiling.}
+We initially intended the brain-to-brain analysis as a ``noise ceiling'', an
+upper bound on decodable information. The contrastive decoder exceeds it for all
+participants, so it is not one. There are three reasons. First, correlation
+weights all voxels equally, whereas the decoder learns which voxels are
+informative. Second, brain-to-brain identification compares two noisy
+measurements, while the decoder compares a noisy measurement with a noise-free
+target embedding. Third, the two analyses use different image sets (repeated
+images vs.\ test images). We therefore report it as a reference for single-trial
+reliability. A proper ceiling would require an explicit noise model, for
+instance split-half reliability with a Spearman--Brown correction.
+
+\paragraph{Lessons from the pipeline.}
+Several decisions in this project came from things that went wrong, or almost
+did. A metadata file looked like the acquisition order and was not; the
+alignment question was settled by an empirical test against a shuffled null,
+which now guards the pipeline. A byte-identical duplicate image pair would have
+caused leakage. A temperature grid whose best value lay on its boundary was
+extended using validation data only. The ``5 epochs'' selection looked like an
+artefact and was investigated with a dedicated experiment instead of being
+explained away. Each of these is a small point, but together they are what makes
+the numbers above trustworthy.
+
+% =====================================================================
+\section{Limitations and future work}
+\label{sec:future}
+
+Our results have several limitations. The input is restricted to five
+pre-defined visual regions, so information elsewhere in the brain is ignored.
+The gallery contains only the $\approx$500 test images; retrieval among all
+4{,}916 images would be harder and closer to a realistic setting. Each decoder is
+trained for a single participant, and the embeddings are used uncentred, which
+interacts with the temperature of the contrastive loss.
+
+The next steps follow from these limitations and from our results. First, a
+region-of-interest ablation, training on each region separately: we expect
+early visual cortex to predict low-level features (AlexNet, DINOv2) relatively
+better, and the higher regions to predict semantic CLIP features better;
+combined with the encoder grid, this gives a region $\times$ encoder map in the
+spirit of~\citet{guclu2015deep}. Second, MixCo-style augmentation~\citep{kim2020mixco},
+which mixes pairs of brain responses, to fight the fast overfitting of the
+contrastive decoder, since the schedule study showed the bottleneck is on the
+data side. Third, a repeat-averaged evaluation for the test images that were
+shown several times, and a full-gallery evaluation. Finally, the volumetric part
+of the project: preprocessing the whole-brain betas (brain mask, crop to visual
+cortex, possibly downsampling) and training a 3D convolutional network and a 3D
+ResNet with exactly the same splits and retrieval protocol, to test whether a
+model operating on the spatial structure of the volume can outperform decoders
+on pre-selected voxels.
+
+% =====================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+
+We asked how much information about a viewed natural image can be recovered from
+a single fMRI trial, and framed it as retrieval in the embedding space of a
+frozen image encoder. With a verified alignment pipeline and one evaluation
+protocol shared by all models, every decoder retrieves the viewed image far above
+chance from single trials of BOLD5000. A contrastive loss, which matches the
+retrieval objective, is the decisive ingredient: with CLIP targets, it roughly
+halves the median rank, down to 19 of 492 images for the best participant. CLIP
+embeddings are consistently easier to decode than DINOv2 embeddings, and
+differences between participants are explained by the reliability of their data.
+The ongoing encoder comparison and the planned volumetric models will tell us
+which properties of an image representation make it decodable, and whether
+learning directly from brain volumes can go further.
+
+% =====================================================================
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+% =====================================================================
+\clearpage
+\appendix
+\section{Additional tables}
+\label{app:tables}
+
+All numbers are mean $\pm$ standard deviation over 5 seeds on held-out test
+images, unless stated otherwise.
+
+\input{tables/shapes.tex}
+\input{tables/alignment.tex}
+\input{tables/geometry.tex}
+\input{tables/ridge.tex}
+\input{tables/mlp.tex}
+\input{tables/infonce.tex}
+
+\end{document}

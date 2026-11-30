@@ -1,0 +1,24 @@
+\begin{table}[ht]
+  \centering
+  \caption{MLP with symmetric \infonce{} loss (best model). Same protocol and
+  chance levels as Table~\ref{tab:ridge}; the last column repeats the cosine-MLP
+  median rank. Bold: best embedding per subject.}
+  \label{tab:infonce}
+  \begin{tabular}{llcccc}
+    \toprule
+    Subject & Embedding & \Rk{1} (\%) & \Rk{5} (\%) & Median rank & Cos.\ MLP \\
+    \midrule
+    \multirow{2}{*}{CSI1} & CLIP ViT-B/32 & \textbf{7.2 $\pm$ 1.5} & \textbf{23.7 $\pm$ 1.4} & \textbf{19 $\pm$ 1} & 47 \\
+                          & DINOv2-L      & 2.3 $\pm$ 0.7 & 11.0 $\pm$ 1.5 & 49 $\pm$ 3 & 69 \\
+    \midrule
+    \multirow{2}{*}{CSI2} & CLIP ViT-B/32 & \textbf{3.2 $\pm$ 0.2} & \textbf{12.2 $\pm$ 1.1} & \textbf{39 $\pm$ 2} & 73 \\
+                          & DINOv2-L      & 2.0 $\pm$ 0.5 & 7.6 $\pm$ 0.8  & 67 $\pm$ 5 & 92 \\
+    \midrule
+    \multirow{2}{*}{CSI3} & CLIP ViT-B/32 & \textbf{5.1 $\pm$ 1.5} & \textbf{17.3 $\pm$ 2.0} & \textbf{30 $\pm$ 4} & 66 \\
+                          & DINOv2-L      & 2.0 $\pm$ 0.3 & 7.6 $\pm$ 0.7  & 63 $\pm$ 5 & 87 \\
+    \midrule
+    \multirow{2}{*}{CSI4} & CLIP ViT-B/32 & \textbf{7.0 $\pm$ 0.9} & \textbf{23.8 $\pm$ 2.2} & \textbf{18 $\pm$ 1} & 37 \\
+                          & DINOv2-L      & 2.4 $\pm$ 0.8 & 11.1 $\pm$ 1.5 & 40 $\pm$ 6 & 50 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
