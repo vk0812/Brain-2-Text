@@ -1,0 +1,35 @@
+Brain-2-Text - Final Project (CSC_51073_EP)
+
+GitHub repository (public):
+https://github.com/vk0812/Brain-2-Text
+
+The full runnable code is in the public GitHub repository above.
+This submission.txt is uploaded on Moodle because this assignment
+accepts file submissions only (no online-text field).
+The raw BOLD5000 dataset is not in the repository (too large),
+see "Data provenance" in README.md in the repo for download links
+and where to extract it.
+
+How to run
+----------
+Requires Python >= 3.12. Dependencies are in pyproject.toml / uv.lock.
+
+  git clone https://github.com/vk0812/Brain-2-Text.git
+  cd Brain-2-Text
+  uv sync
+
+  # Optional: regenerate embeddings (pretrained weights download on
+  # first use, committed embeddings in data/processed/embeddings/
+  # are used by default and do not need regeneration)
+  uv run python src/extract_embeddings.py --model clip_vit_b32
+
+  # Preprocess fMRI betas (needs the official BOLD5000 archives
+  # extracted under data/raw/ - see README.md "Data provenance")
+  uv run python src/preprocess_fmri.py --subject CSI1   # CSI1-CSI4
+
+  # Train / evaluate
+  uv run python src/train.py --model ridge --subject CSI1 --embedding clip_vit_b32 --seed 0
+  uv run python src/train.py --model mlp --subject CSI1 --embedding dinov2_large --seed 0
+
+Full details, repository structure, and results tables are in
+README.md in the repository.
